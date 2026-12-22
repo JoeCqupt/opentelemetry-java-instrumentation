@@ -14,17 +14,22 @@ import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constan
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_DESCRIPTION_GC_DURATION;
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_DESCRIPTION_MEMORY;
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_DESCRIPTION_MEMORY_AFTER;
+import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_DESCRIPTION_MEMORY_LIMIT;
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_NAME_COMMITTED;
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_NAME_GC_DURATION;
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_NAME_MEMORY;
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_NAME_MEMORY_AFTER;
+import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.METRIC_NAME_MEMORY_LIMIT;
 import static io.opentelemetry.instrumentation.runtimetelemetry.internal.Constants.SECONDS;
 import static io.opentelemetry.semconv.JvmAttributes.JVM_GC_ACTION;
 import static io.opentelemetry.semconv.JvmAttributes.JVM_GC_NAME;
+import static io.opentelemetry.semconv.JvmAttributes.JVM_MEMORY_POOL_NAME;
+import static io.opentelemetry.semconv.JvmAttributes.JVM_MEMORY_TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.testing.assertj.LongSumAssert;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -34,11 +39,9 @@ class G1GcMemoryMetricTest {
   final JfrExtension jfrExtension = new JfrExtension("jvm.gc.duration", "jvm.memory.*");
 
   @Test
-  void shouldHaveMemoryMetrics() {
-    System.gc();
-    // Test to make sure there's metric data for both eden and survivor spaces.
-    // TODO: once G1 old gen usage added to jdk.G1HeapSummary (in JDK 21), test for it here too.
-    // TODO: needs JFR support for jvm.memory.limit.
+  void shouldHavePeriodicHeapMetrics() {
+    Assumptions.assumeTrue(JfrExtension.hasEvent("jdk.GCHeapMemoryPoolUsage"));
+    Attributes oldGen = Attributes.of(JVM_MEMORY_TYPE, "heap", JVM_MEMORY_POOL_NAME, "G1 Old Gen");
     jfrExtension.waitAndAssertMetrics(
         metric ->
             metric
@@ -51,15 +54,25 @@ class G1GcMemoryMetricTest {
                 .hasName(METRIC_NAME_COMMITTED)
                 .hasUnit(BYTES)
                 .hasDescription(METRIC_DESCRIPTION_COMMITTED)
-                // TODO: need JFR support for the other G1 pools
-                .hasLongSumSatisfying(sum ->
-                    sum.containsPointsSatisfying(point -> point.hasAttributes(ATTR_G1_EDEN_SPACE))),
+                .hasLongSumSatisfying(G1GcMemoryMetricTest::hasGcAttributes),
         metric ->
             metric
-                .hasName(METRIC_NAME_MEMORY_AFTER)
+                .hasName(METRIC_NAME_MEMORY_LIMIT)
                 .hasUnit(BYTES)
-                .hasDescription(METRIC_DESCRIPTION_MEMORY_AFTER)
-                .hasLongSumSatisfying(G1GcMemoryMetricTest::hasGcAttributes));
+                .hasDescription(METRIC_DESCRIPTION_MEMORY_LIMIT)
+                .hasLongSumSatisfying(
+                    sum -> sum.containsPointsSatisfying(point -> point.hasAttributes(oldGen))));
+  }
+
+  @Test
+  void shouldHaveUsageAfterLastGc() {
+    System.gc();
+    jfrExtension.waitAndAssertMetrics(metric ->
+        metric
+            .hasName(METRIC_NAME_MEMORY_AFTER)
+            .hasUnit(BYTES)
+            .hasDescription(METRIC_DESCRIPTION_MEMORY_AFTER)
+            .hasLongSumSatisfying(G1GcMemoryMetricTest::hasGcAttributes));
   }
 
   private static void hasGcAttributes(LongSumAssert sum) {

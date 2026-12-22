@@ -98,7 +98,7 @@ otel.instrumentation.runtime-telemetry.experimental.jfr-metrics.excluded=jvm.mem
 
 Matching is case-sensitive. `*` matches any number of characters and `?` matches one character. No metrics are sourced from JFR by default. Configure a selector or set `otel.instrumentation.runtime-telemetry.emit-experimental-jfr-metrics=true` to select metrics. `included=*` selects all metrics. Excluded patterns take precedence over included patterns, including over experimental JFR shorthand selections. If only excluded patterns are configured, all other metrics that JFR supports are sourced from JFR.
 
-JFR registers only matching metrics and starts its recording stream only when at least one handler remains. Metrics whose JFR handlers cannot fully replace the JMX series, such as memory-pool metrics with collector-specific gaps, remain on JMX. JMX also registers JMX-only metrics such as `jvm.cpu.time` and `jvm.system.cpu.load_1m`.
+JFR registers only matching metrics and starts its recording stream only when at least one handler remains. Metrics that JFR cannot supply remain on JMX. JMX also registers JMX-only metrics such as `jvm.cpu.time` and `jvm.system.cpu.load_1m`.
 
 Programmatically, configure the same selector through the experimental API:
 
@@ -174,7 +174,13 @@ These metrics are collected via JMX on all Java versions unless selected for JFR
 
 #### JFR-based (Overlap with JMX)
 
-The following metrics have JFR implementations and can be selected for JFR. JMX suppression is based on the metric names JFR actually registered, so unsupported JFR handlers fall back to JMX. The `jvm.memory.*` implementations do not cover every memory pool and therefore remain sourced from JMX. The `jvm.buffer.*` and `jvm.memory.init` implementations likewise remain on JMX while experimental JMX metrics are enabled:
+The following metrics can be selected for JFR. Unsupported metrics stay on JMX.
+The `jvm.buffer.*` metrics and `jvm.memory.init` stay on JMX when experimental JMX metrics are enabled.
+
+When `jdk.GCHeapMemoryPoolUsage` is available (HotSpot Java 21+), JFR samples heap pools once per
+second for the selected `jvm.memory.used`, `jvm.memory.committed`, and `jvm.memory.limit` metrics.
+JMX supplies non-heap pools and any pool without a sample, including before the first event.
+On JVMs without this event, these metrics stay on JMX. `jvm.memory.used_after_last_gc` always uses JMX.
 
 | Metric                          |
 | ------------------------------- |
@@ -191,7 +197,6 @@ The following metrics have JFR implementations and can be selected for JFR. JMX 
 | `jvm.memory.init`               |
 | `jvm.memory.limit`              |
 | `jvm.memory.used`               |
-| `jvm.memory.used_after_last_gc` |
 | `jvm.system.cpu.utilization`    |
 | `jvm.thread.count`              |
 

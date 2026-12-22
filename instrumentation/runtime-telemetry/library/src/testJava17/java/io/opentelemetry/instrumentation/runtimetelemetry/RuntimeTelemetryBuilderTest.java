@@ -5,6 +5,7 @@
 
 package io.opentelemetry.instrumentation.runtimetelemetry;
 
+import static io.opentelemetry.semconv.JvmAttributes.JVM_MEMORY_POOL_NAME;
 import static io.opentelemetry.semconv.SchemaUrls.V1_45_0;
 import static java.util.Arrays.asList;
 import static java.util.Collections.emptySet;
@@ -22,6 +23,8 @@ import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
 import java.util.Collection;
 import java.util.Set;
 import jdk.jfr.FlightRecorder;
@@ -197,11 +200,48 @@ class RuntimeTelemetryBuilderTest {
   }
 
   @Test
-  void incompleteJfrMemoryMetricFallsBackToJmx() {
-    TestTelemetry telemetry = buildTelemetry(include("jvm.memory.used"), false);
+  void selectingHeapUsageKeepsAllPoolsAndLeavesPostGcUsageOnJmx() {
+    TestTelemetry telemetry =
+        buildTelemetry(
+            include(
+                "jvm.memory.used",
+                "jvm.memory.committed",
+                "jvm.memory.limit",
+                "jvm.memory.used_after_last_gc"),
+            false);
 
-    assertThat(telemetry.jfrMetricNames).doesNotContain("jvm.memory.used", "jvm.memory.limit");
-    assertMetricScopes(telemetry.reader.collectAllMetrics(), "jvm.memory.used");
+    if (JfrExtension.hasEvent("jdk.GCHeapMemoryPoolUsage")) {
+      assertThat(telemetry.jfrMetricNames)
+          .containsExactlyInAnyOrder("jvm.memory.used", "jvm.memory.committed", "jvm.memory.limit");
+    } else {
+      assertThat(telemetry.jfrMetricNames).isEmpty();
+    }
+    Collection<MetricData> metrics = telemetry.reader.collectAllMetrics();
+    for (String name : asList("jvm.memory.used", "jvm.memory.committed")) {
+      assertMetricSchemaUrl(metrics, name, V1_45_0);
+      assertThat(
+              metrics.stream()
+                  .filter(metric -> metric.getName().equals(name))
+                  .flatMap(metric -> metric.getLongSumData().getPoints().stream())
+                  .map(point -> point.getAttributes().get(JVM_MEMORY_POOL_NAME)))
+          .containsExactlyInAnyOrderElementsOf(
+              ManagementFactory.getMemoryPoolMXBeans().stream()
+                  .map(MemoryPoolMXBean::getName)
+                  .toList());
+    }
+    assertMetricScopes(metrics, "jvm.memory.limit");
+  }
+
+  @Test
+  void heapMetricSelectionRespectsExclusions() {
+    TestTelemetry telemetry =
+        buildTelemetry(
+            IncludeExclude.builder()
+                .setIncluded("jvm.memory.used", "jvm.memory.limit")
+                .setExcluded("jvm.memory.limit")
+                .build(),
+            false);
+    assertThat(telemetry.jfrMetricNames).doesNotContain("jvm.memory.limit");
     assertMetricScopes(telemetry.reader.collectAllMetrics(), "jvm.memory.limit");
   }
 

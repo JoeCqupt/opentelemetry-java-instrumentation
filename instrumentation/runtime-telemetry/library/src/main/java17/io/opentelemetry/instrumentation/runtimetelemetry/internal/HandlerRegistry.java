@@ -18,6 +18,7 @@ import io.opentelemetry.instrumentation.runtimetelemetry.internal.garbagecollect
 import io.opentelemetry.instrumentation.runtimetelemetry.internal.garbagecollection.YoungGarbageCollectionHandler;
 import io.opentelemetry.instrumentation.runtimetelemetry.internal.memory.CodeCacheConfigurationHandler;
 import io.opentelemetry.instrumentation.runtimetelemetry.internal.memory.G1HeapSummaryHandler;
+import io.opentelemetry.instrumentation.runtimetelemetry.internal.memory.GcHeapMemoryPoolUsageHandler;
 import io.opentelemetry.instrumentation.runtimetelemetry.internal.memory.MetaspaceSummaryHandler;
 import io.opentelemetry.instrumentation.runtimetelemetry.internal.memory.ObjectAllocationInNewTlabHandler;
 import io.opentelemetry.instrumentation.runtimetelemetry.internal.memory.ObjectAllocationOutsideTlabHandler;
@@ -40,14 +41,6 @@ import jdk.jfr.FlightRecorder;
 
 final class HandlerRegistry {
 
-  // These handlers cover only a subset of memory pools, so JMX must remain the source of the
-  // metric.
-  private static final Set<String> INCOMPLETE_JMX_REPLACEMENTS =
-      Set.of(
-          "jvm.memory.committed",
-          "jvm.memory.limit",
-          "jvm.memory.used",
-          "jvm.memory.used_after_last_gc");
   private static final Set<String> INCOMPLETE_EXPERIMENTAL_JMX_REPLACEMENTS =
       Set.of(
           "jvm.buffer.count",
@@ -88,12 +81,21 @@ final class HandlerRegistry {
 
     List<RecordedEventHandler> handlers = new ArrayList<>();
     Predicate<String> effectiveMetricNamePredicate =
-        requireCompleteJmxReplacement
-            ? metricNamePredicate.and(name ->
-                !INCOMPLETE_JMX_REPLACEMENTS.contains(name)
-                    && !(emitExperimentalJmxMetrics
-                        && INCOMPLETE_EXPERIMENTAL_JMX_REPLACEMENTS.contains(name)))
+        requireCompleteJmxReplacement && emitExperimentalJmxMetrics
+            ? metricNamePredicate.and(
+                name -> !INCOMPLETE_EXPERIMENTAL_JMX_REPLACEMENTS.contains(name))
             : metricNamePredicate;
+    // GC and metaspace summaries cover only a subset of pools. Only the periodic handler
+    // can fill in missing pools from JMX when both sources are enabled.
+    Predicate<String> summaryMetricNamePredicate =
+        requireCompleteJmxReplacement ? ignored -> false : metricNamePredicate;
+    addIfAvailable(
+        handlers,
+        availableEventNames,
+        "jdk.GCHeapMemoryPoolUsage",
+        () ->
+            GcHeapMemoryPoolUsageHandler.create(
+                meter, effectiveMetricNamePredicate, requireCompleteJmxReplacement));
     for (String name : garbageCollectorNames) {
       switch (name) {
         case "G1 Young Generation" -> {
@@ -101,7 +103,7 @@ final class HandlerRegistry {
               handlers,
               availableEventNames,
               "jdk.G1HeapSummary",
-              () -> G1HeapSummaryHandler.create(meter, effectiveMetricNamePredicate));
+              () -> G1HeapSummaryHandler.create(meter, summaryMetricNamePredicate));
           addIfAvailable(
               handlers,
               availableEventNames,
@@ -129,7 +131,7 @@ final class HandlerRegistry {
               handlers,
               availableEventNames,
               "jdk.PSHeapSummary",
-              () -> ParallelHeapSummaryHandler.create(meter, effectiveMetricNamePredicate));
+              () -> ParallelHeapSummaryHandler.create(meter, summaryMetricNamePredicate));
         }
 
         case "G1 Old Generation", "PS MarkSweep", "MarkSweepCompact" ->
@@ -220,7 +222,7 @@ final class HandlerRegistry {
         handlers,
         availableEventNames,
         "jdk.MetaspaceSummary",
-        () -> MetaspaceSummaryHandler.create(meter, effectiveMetricNamePredicate));
+        () -> MetaspaceSummaryHandler.create(meter, summaryMetricNamePredicate));
     addIfAvailable(
         handlers,
         availableEventNames,

@@ -79,8 +79,9 @@ public final class Experimental {
    * *} selects all metrics. If only excluded patterns are configured, all other metrics that JFR
    * supports are sourced from JFR.
    *
-   * <p>Metrics that JFR actually registers are suppressed from JMX to avoid duplicates. This method
-   * is a no-op on Java versions prior to 17.
+   * <p>For selected heap memory metrics, JMX continues to supply pools without a periodic JFR
+   * sample. Other metrics registered by JFR are suppressed from JMX to avoid duplicates. This
+   * method is a no-op on Java versions prior to 17.
    *
    * @param builder the runtime telemetry builder
    * @param selector metric names to source from JFR

@@ -40,17 +40,28 @@ public class MemoryPools {
   }
 
   static List<AutoCloseable> registerObservers(Meter meter, Predicate<String> metricNamePredicate) {
-    return registerObservers(meter, ManagementFactory.getMemoryPoolMXBeans(), metricNamePredicate);
+    return registerObservers(meter, metricNamePredicate, MemoryPoolMXBean::getUsage);
+  }
+
+  public static List<AutoCloseable> registerObservers(
+      Meter meter,
+      Predicate<String> metricNamePredicate,
+      Function<MemoryPoolMXBean, MemoryUsage> currentUsage) {
+    return registerObservers(
+        meter, ManagementFactory.getMemoryPoolMXBeans(), metricNamePredicate, currentUsage);
   }
 
   // Visible for testing
   public static List<AutoCloseable> registerObservers(
       Meter meter, List<MemoryPoolMXBean> poolBeans) {
-    return registerObservers(meter, poolBeans, unused -> true);
+    return registerObservers(meter, poolBeans, unused -> true, MemoryPoolMXBean::getUsage);
   }
 
   private static List<AutoCloseable> registerObservers(
-      Meter meter, List<MemoryPoolMXBean> poolBeans, Predicate<String> metricNamePredicate) {
+      Meter meter,
+      List<MemoryPoolMXBean> poolBeans,
+      Predicate<String> metricNamePredicate,
+      Function<MemoryPoolMXBean, MemoryUsage> currentUsage) {
     List<AutoCloseable> observables = new ArrayList<>();
 
     if (metricNamePredicate.test("jvm.memory.used")) {
@@ -64,7 +75,7 @@ public class MemoryPools {
                       JVM_MEMORY_POOL_NAME,
                       JVM_MEMORY_TYPE,
                       poolBeans,
-                      MemoryPoolMXBean::getUsage,
+                      currentUsage,
                       MemoryUsage::getUsed)));
     }
     if (metricNamePredicate.test("jvm.memory.committed")) {
@@ -78,7 +89,7 @@ public class MemoryPools {
                       JVM_MEMORY_POOL_NAME,
                       JVM_MEMORY_TYPE,
                       poolBeans,
-                      MemoryPoolMXBean::getUsage,
+                      currentUsage,
                       MemoryUsage::getCommitted)));
     }
     if (metricNamePredicate.test("jvm.memory.limit")) {
@@ -92,7 +103,7 @@ public class MemoryPools {
                       JVM_MEMORY_POOL_NAME,
                       JVM_MEMORY_TYPE,
                       poolBeans,
-                      MemoryPoolMXBean::getUsage,
+                      currentUsage,
                       MemoryUsage::getMax)));
     }
     if (metricNamePredicate.test("jvm.memory.used_after_last_gc")) {

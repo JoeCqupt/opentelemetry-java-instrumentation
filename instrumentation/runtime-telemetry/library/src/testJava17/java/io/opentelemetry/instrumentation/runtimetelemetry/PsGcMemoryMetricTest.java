@@ -28,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.testing.assertj.LongSumAssert;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -37,8 +38,8 @@ class PsGcMemoryMetricTest {
   final JfrExtension jfrExtension = new JfrExtension("jvm.gc.duration", "jvm.memory.*");
 
   @Test
-  void shouldHaveMemoryMetrics() {
-    System.gc();
+  void shouldHavePeriodicHeapMetrics() {
+    Assumptions.assumeTrue(JfrExtension.hasEvent("jdk.GCHeapMemoryPoolUsage"));
     jfrExtension.waitAndAssertMetrics(
         metric ->
             metric
@@ -57,13 +58,18 @@ class PsGcMemoryMetricTest {
                 .hasName(METRIC_NAME_MEMORY_LIMIT)
                 .hasUnit(BYTES)
                 .hasDescription(METRIC_DESCRIPTION_MEMORY_LIMIT)
-                .hasLongSumSatisfying(PsGcMemoryMetricTest::hasGcAttributes),
-        metric ->
-            metric
-                .hasName(METRIC_NAME_MEMORY_AFTER)
-                .hasUnit(BYTES)
-                .hasDescription(METRIC_DESCRIPTION_MEMORY_AFTER)
                 .hasLongSumSatisfying(PsGcMemoryMetricTest::hasGcAttributes));
+  }
+
+  @Test
+  void shouldHaveUsageAfterLastGc() {
+    System.gc();
+    jfrExtension.waitAndAssertMetrics(metric ->
+        metric
+            .hasName(METRIC_NAME_MEMORY_AFTER)
+            .hasUnit(BYTES)
+            .hasDescription(METRIC_DESCRIPTION_MEMORY_AFTER)
+            .hasLongSumSatisfying(PsGcMemoryMetricTest::hasGcAttributes));
   }
 
   private static void hasGcAttributes(LongSumAssert sum) {

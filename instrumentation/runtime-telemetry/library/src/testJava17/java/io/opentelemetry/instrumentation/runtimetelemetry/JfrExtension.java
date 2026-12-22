@@ -53,6 +53,11 @@ class JfrExtension implements BeforeEachCallback, AfterEachCallback {
     this.jfrMetrics = IncludeExclude.builder().setIncluded(asList(jfrMetricPatterns)).build();
   }
 
+  static boolean hasEvent(String name) {
+    return FlightRecorder.getFlightRecorder().getEventTypes().stream()
+        .anyMatch(type -> type.getName().equals(name));
+  }
+
   @Override
   public void beforeEach(ExtensionContext context) throws InterruptedException {
     try {
